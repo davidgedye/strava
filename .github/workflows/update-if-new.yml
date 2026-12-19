@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+# Shared with Repair History: both rewrite the history indexes, so never run at once
+concurrency:
+  group: r2-history
+
 env:
   AWS_DEFAULT_REGION: auto  # R2 rejects most AWS regions; runners in e.g. us-west-2 otherwise fail
 

@@ -174,6 +174,7 @@ def read_month_activities(month_dir):
             continue
         with open(p) as f:
             act = json.load(f)
+        act.pop('track', None)  # indexes list activities only; planet.html downloads them
         dt = datetime.fromisoformat(act['date'])
         act['year']  = dt.year
         act['month'] = dt.month

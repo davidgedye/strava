@@ -161,6 +161,17 @@ Inputs:
 
 The workflow automatically determines which periods are affected, re-fetches the activities from Strava, downloads only the necessary data, recomputes layouts, re-renders DZI tiles, and uploads the results. The frozen social and hikes views are never touched.
 
+### Repair History
+
+Surgical Update doesn't change the lifetime and yearly totals. If an activity's type was changed on Strava, or it was deleted there, use **Repair History** to correct the app's history, rebuild the totals, and re-render the affected route pages:
+
+**Actions → Repair History → Run workflow**
+
+Inputs:
+- `set_types` — new types as `ID=Type`, comma-separated (e.g. `123=Hike,456=Squash`)
+- `remove` — comma-separated IDs of activities deleted on Strava
+- `apply` — leave unticked for a dry run that only reports what would change
+
 ### Backfill Activities & Photos
 
 If there are gaps in history (e.g. the workflow wasn't running for a period), use the **Backfill Activities & Photos** workflow:

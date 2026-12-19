@@ -1,0 +1,111 @@
+name: Repair History
+# Corrects activities that were re-typed or deleted on Strava after import, rebuilds
+# the totals, and re-renders the affected route pages. Dry run unless "apply" is ticked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      set_types:
+        description: 'Type corrections as ID=Type, comma-separated (e.g. 123=Hike,456=Squash)'
+        required: false
+        default: ''
+      remove:
+        description: 'Comma-separated IDs to remove (deleted on Strava)'
+        required: false
+        default: ''
+      apply:
+        description: 'Apply the changes. If not ticked, only reports what would change.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Shared with Update If New: both rewrite the history indexes, so never run at once
+concurrency:
+  group: r2-history
+
+env:
+  AWS_DEFAULT_REGION: auto  # R2 rejects most AWS regions; runners in e.g. us-west-2 otherwise fail
+  # Inputs go through env vars, never pasted into run: blocks (they would execute as code)
+  SET_TYPES: ${{ inputs.set_types }}
+  REMOVE: ${{ inputs.remove }}
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Validate inputs
+        run: |
+          if [[ ! "$SET_TYPES" =~ ^([0-9]+=[A-Za-z\ ]+(,\ *[0-9]+=[A-Za-z\ ]+)*)?$ ]]; then
+            echo "set_types must look like 123=Hike,456=Trail Run" >&2; exit 1
+          fi
+          if [[ ! "$REMOVE" =~ ^([0-9]+(,\ *[0-9]+)*)?$ ]]; then
+            echo "remove must be comma-separated numeric IDs" >&2; exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Download history from R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: aws s3 sync s3://strava-data/data/history/ data/history/ --endpoint-url "$R2_ENDPOINT" --only-show-errors
+
+      - name: Report changes (dry run)
+        if: ${{ !inputs.apply }}
+        run: python3 repair_history.py --set-types "$SET_TYPES" --remove "$REMOVE"
+
+      - name: Apply changes
+        if: ${{ inputs.apply }}
+        run: python3 repair_history.py --set-types "$SET_TYPES" --remove "$REMOVE" --manifest /tmp/manifest.json --apply
+
+      - name: Install dependencies
+        if: ${{ inputs.apply }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y jq libvips
+          pip install git+https://github.com/davidgedye/boxcraft.git@v0.2.0 pyvips Pillow opencv-python-headless numpy mediapipe
+
+      - name: Recompute and render affected route pages
+        if: ${{ inputs.apply }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: |
+          mkdir -p data/layouts data/photos data/dzi
+          PERIODS=$(jq -r '.periods | join(",")' /tmp/manifest.json)
+          if [[ -z "$PERIODS" ]]; then echo "No route pages affected."; exit 0; fi
+          python3 compute_layout.py data/history data/layouts --only-periods="$PERIODS"
+
+          # Not every activity has a photo, so a failed download is normal
+          jq -r '.activities[].id' data/layouts/*.json | sort -u |
+            xargs -P 20 -I{} sh -c 'aws s3 cp "s3://strava-data/data/photos/{}.jpg" "data/photos/{}.jpg" --endpoint-url "$R2_ENDPOINT" >/dev/null 2>&1 || true'
+          echo "Photos downloaded: $(ls data/photos | wc -l)"
+
+          for PERIOD in ${PERIODS//,/ }; do
+            python3 render_dzi.py --period "$PERIOD" --photos-dir data/photos
+            python3 render_dzi.py --period "$PERIOD" --photos-dir data/photos --landscape
+          done
+
+      - name: Upload to R2
+        if: ${{ inputs.apply }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: |
+          aws configure set default.s3.max_concurrent_requests 50
+          aws configure set default.s3.max_queue_size 10000
+          for DIR in data/dzi/*/; do
+            [[ -d "$DIR" ]] || continue
+            aws s3 sync "$DIR" "s3://strava-data/$DIR" --delete --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+          aws s3 sync data/layouts/ s3://strava-data/data/layouts/ --endpoint-url "$R2_ENDPOINT"
+          # History last, so a run that fails earlier can simply be repeated
+          aws s3 sync data/history/ s3://strava-data/data/history/ --endpoint-url "$R2_ENDPOINT"
+          jq -r '.removed_files[]' /tmp/manifest.json | while read -r FILE; do
+            aws s3 rm "s3://strava-data/data/history/$FILE" --endpoint-url "$R2_ENDPOINT"
+          done

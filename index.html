@@ -194,16 +194,24 @@ window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); }
   const content = document.getElementById("content");
   const updatedEl = document.getElementById("updated");
 
-  let goals, data;
+  let goals, data, summary;
   try {
-    [goals, data] = await Promise.all([
+    [goals, data, summary] = await Promise.all([
       fetch("goals.json").then(r => { if (!r.ok) throw new Error("goals.json not found"); return r.json(); }),
       fetch("https://pub-235ce3251fcb4a3091c119ca67daa0d9.r2.dev/data/strava.json").then(r => { if (!r.ok) throw new Error("data/strava.json not found"); return r.json(); }),
+      // Optional: without it, the lifetime card falls back to strava.json
+      fetch("https://pub-235ce3251fcb4a3091c119ca67daa0d9.r2.dev/data/history/summary.json").then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
   } catch (e) {
     content.innerHTML = '<p class="error">Failed to load data. ' + e.message + '</p>';
     return;
   }
+
+  // Lifetime comes from our own history, as on planet.html. Strava's API total
+  // in strava.json leaves out runs that aren't visible to Everyone.
+  const lifetimeMi = summary
+    ? summary.years.reduce((sum, y) => sum + y.run_distance_mi, 0)
+    : data.lifetime_distance_mi;
 
   const now = new Date();
 
@@ -312,7 +320,7 @@ window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); }
     renderCard("This Week", data.week_distance_mi, goals.weekly_mi, weekFraction, 'week') +
     renderCard("This Month", data.month_distance_mi, goals.monthly_mi, monthFraction, 'month') +
     renderCard("This Year", data.ytd_distance_mi, goals.yearly_mi, yearFraction, 'year') +
-    renderLifetimeCard(data.lifetime_distance_mi, goals.lifetime_mi);
+    renderLifetimeCard(lifetimeMi, goals.lifetime_mi);
 
   // Fireworks for completed goals
   const completed = [];
