@@ -47,7 +47,7 @@ The git repo contains only code — no data files are committed.
 
 ## Daily Workflow
 
-The `update-if-new.yml` workflow runs twice daily (12:17pm and 6:17pm PST; 1:17pm and 7:17pm PDT — GitHub often starts scheduled runs late) and does the following:
+The `update-if-new.yml` workflow runs twice daily (1pm Pacific, started by the Cloudflare Worker in `cron-worker/`; and a backup GitHub schedule at 1:17am PST / 2:17am PDT, which GitHub often starts late) and does the following:
 
 1. **Download** `history/`, `layouts/`, and `photos/` from R2
 2. **Fetch** current week/month/year summaries via `fetch-strava.sh`
