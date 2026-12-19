@@ -22,12 +22,25 @@ permissions:
 
 env:
   AWS_DEFAULT_REGION: auto  # R2 rejects most AWS regions; runners in e.g. us-west-2 otherwise fail
+  # Read inputs from these env vars in scripts. Never paste ${{ inputs.* }} into a
+  # run: block: the text would execute as code, in steps that hold secrets.
+  ACTIVITY_IDS: ${{ inputs.activity_ids }}
+  PREVIOUS_TYPES: ${{ inputs.previous_types }}
 
 jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      - name: Validate inputs
+        run: |
+          if [[ ! "$ACTIVITY_IDS" =~ ^[0-9]+(,\ *[0-9]+)*$ ]]; then
+            echo "activity_ids must be comma-separated numeric IDs" >&2; exit 1
+          fi
+          if [[ ! "$PREVIOUS_TYPES" =~ ^[A-Za-z,\ ]*$ ]]; then
+            echo "previous_types must be comma-separated activity types" >&2; exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Install dependencies
@@ -57,21 +70,21 @@ jobs:
           )
           # Re-fetches GPS track, photo, and with_friends classification from Strava
           ACCESS_TOKEN="$ACCESS_TOKEN" python3 backfill_activities.py \
-            --force-ids "${{ inputs.activity_ids }}" \
+            --force-ids "$ACTIVITY_IDS" \
             --history data/history \
             --photos  data/photos
 
       - name: Determine affected periods
         run: |
           set -eo pipefail
-          PREV_TYPES_ARG=""
-          if [[ -n "${{ inputs.previous_types }}" ]]; then
-            PREV_TYPES_ARG="--previous-types ${{ inputs.previous_types }}"
+          PREV_TYPES_ARG=()
+          if [[ -n "$PREVIOUS_TYPES" ]]; then
+            PREV_TYPES_ARG=(--previous-types "$PREVIOUS_TYPES")
           fi
           python3 affected_periods.py \
-            --ids "${{ inputs.activity_ids }}" \
+            --ids "$ACTIVITY_IDS" \
             --history data/history \
-            $PREV_TYPES_ARG \
+            "${PREV_TYPES_ARG[@]}" \
             | tee /tmp/affected_manifest.json
           echo "Periods: $(python3 -c "import json; print(json.load(open('/tmp/affected_manifest.json'))['layout_periods'])")"
 
@@ -87,7 +100,7 @@ jobs:
           manifest     = json.load(open('/tmp/affected_manifest.json'))
           periods      = manifest['layout_periods']
           endpoint     = os.environ['R2_ENDPOINT']
-          activity_ids = [i.strip() for i in '${{ inputs.activity_ids }}'.split(',') if i.strip()]
+          activity_ids = [i.strip() for i in os.environ['ACTIVITY_IDS'].split(',') if i.strip()]
 
           # Exclude files already written by backfill so we don't overwrite fresh data
           excludes = [arg for act_id in activity_ids for arg in ('--exclude', f'*{act_id}.json')]
@@ -137,7 +150,7 @@ jobs:
 
           R2_ENDPOINT  = os.environ['R2_ENDPOINT']
           manifest     = json.load(open('/tmp/affected_manifest.json'))
-          activity_ids = set('${{ inputs.activity_ids }}'.split(','))  # already fetched by backfill
+          activity_ids = set(os.environ['ACTIVITY_IDS'].split(','))  # already fetched by backfill
 
           # Collect IDs from freshly-computed layout files
           photo_ids = set()
@@ -223,7 +236,7 @@ jobs:
           with open('/tmp/affected_manifest.json') as f:
               manifest = json.load(f)
 
-          activity_ids  = [i.strip() for i in '${{ inputs.activity_ids }}'.split(',') if i.strip()]
+          activity_ids  = [i.strip() for i in os.environ['ACTIVITY_IDS'].split(',') if i.strip()]
           layout_periods = manifest['layout_periods']
           dzi_periods    = manifest['dzi_periods']
 

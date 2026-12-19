@@ -1,0 +1,12 @@
+name = "strava-cron"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+workers_dev = false  # cron only, no public URL
+
+[triggers]
+# 1pm Pacific is 20:00 UTC in summer and 21:00 UTC in winter. Both fire;
+# worker.js ignores whichever one isn't 1pm local time.
+crons = ["0 20,21 * * *"]
+
+# GH_TOKEN is a Worker secret, never stored here:
+#   npx wrangler secret put GH_TOKEN
