@@ -1,4 +1,4 @@
-const CACHE_NAME = 'strava-v41';
+const CACHE_NAME = 'strava-v42';
 
 self.addEventListener('install', event => {
   event.waitUntil(
