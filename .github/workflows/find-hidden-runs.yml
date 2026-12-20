@@ -54,6 +54,7 @@ jobs:
           H = {'Authorization': 'Bearer ' + os.environ['ACCESS_TOKEN']}
 
           def get(url, headers={}):
+              headers = {'User-Agent': 'strava-dashboard', **headers}  # R2 rejects Python's default
               with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
                   return json.load(r)
 
